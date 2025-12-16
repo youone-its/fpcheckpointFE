@@ -1,6 +1,5 @@
 /* eslint-disable unicorn/prefer-module */
 import { mkdir } from 'node:fs/promises';
-import path from 'node:path';
 
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -10,6 +9,9 @@ import { StatusCodes } from 'http-status-codes';
 import AppRouter from './api/router';
 import { ErrorHandler } from './common';
 import slidingPuzzleRoutes from './modules/sliding-puzzle/sliding-puzzle.route.js';
+
+import multer from 'multer';
+import path from 'path';
 
 const envResult = dotenv.config({ quiet: true });
 
@@ -58,12 +60,47 @@ app.use('/health', (_, response) =>
   }),
 );
 
-app.use('/uploads', express.static(uploadPath));
+app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+app.use((req, res, next) => {
+  console.log(`📨 ${req.method} ${req.originalUrl}`);
+  next();
+});
 
 app.use('/api', AppRouter);
 app.use(ErrorHandler);
 
-const port = process.env.PORT || 4001;
+const port = process.env.PORT || 4000;
 app.listen(port, () => {
-  console.log(`Server is running on Port ${port} 💫`);
+  console.log(`🚀 Server running on http://localhost:${port}`);
+  console.log(`📍 API Base: http://localhost:${port}/api`);
+  console.log(`📁 Uploads: http://localhost:${port}/uploads`);
 });
+
+// const upload = multer({
+//   dest: 'uploads/game/rank-order/',
+//   limits: { fileSize: 2 * 1024 * 1024 }
+// });
+
+// app.post('/api/game/rank-order/create', 
+//   // Add your auth middleware here if needed
+//   (req, res, next) => {
+//     const fields = [{ name: 'thumbnail', maxCount: 1 }];
+//     for (let i = 0; i < 10; i++) {
+//       fields.push({ name: `itemImage_${i}`, maxCount: 1 });
+//     }
+//     upload.fields(fields)(req, res, next);
+//   },
+//   (req, res) => {
+//     console.log('=== DIRECT ROUTE HIT ===');
+//     console.log('Body:', req.body);
+//     console.log('Files:', req.files);
+    
+//     res.json({
+//       success: true,
+//       message: 'Direct route works!',
+//       body: req.body,
+//       files: Object.keys(req.files || {})
+//     });
+//   }
+// );
+// console.log('✅ Direct rank-order route registered at /api/game/rank-order/create');

@@ -100,15 +100,44 @@ export class RankOrderController {
   }
 
   // Submit answer endpoint
-  static submitAnswer(request: Request, response: Response) {
+  static async submitAnswer(request: Request, response: Response) {
     try {
       const submission = SubmitRankOrderSchema.parse(request.body);
+      const { gameId } = submission;
 
-      // For demonstration, return validation success
+      // Fetch the game data with correct answers
+      const game = await prisma.games.findUnique({
+        where: { id: gameId },
+        select: {
+          id: true,
+          game_json: true,
+          game_template: { select: { slug: true } },
+        },
+      });
+
+      if (!game || game.game_template.slug !== 'rank-order') {
+        return response.status(404).json({
+          success: false,
+          message: 'Game not found',
+        });
+      }
+
+      const gameData = game.game_json as unknown as RankOrderGameData;
+
+      if (!gameData) {
+        return response.status(404).json({
+          success: false,
+          message: 'Game data not found',
+        });
+      }
+
+      // Calculate the result with score
+      const result = RankOrderController.checkAnswers(gameData, submission);
+
       return response.status(200).json({
         success: true,
         message: 'Answer submitted successfully',
-        data: submission,
+        data: result,
       });
     } catch (error: unknown) {
       console.error('Submit answer error:', error);
@@ -182,7 +211,7 @@ export class RankOrderController {
     }
   }
 
-  // Create and persist a new Rank Order game
+  // Create and persist a new Rank Order game (Original JSON-based method)
   static async create(request: Request, response: Response) {
     try {
       const validated = CreateRankOrderSchema.parse(
@@ -247,6 +276,133 @@ export class RankOrderController {
     }
   }
 
+  // NEW: Create game with file uploads (FormData)
+  static async createWithFiles(request: Request, response: Response) {
+    try {
+      console.log('=== Create Rank Order with Files ===');
+      console.log('Body:', request.body);
+      console.log('Files:', request.files);
+
+      // Get uploaded files
+      const files = request.files as { [fieldname: string]: Express.Multer.File[] };
+      const thumbnail = files?.['thumbnail']?.[0];
+
+      if (!thumbnail) {
+        return response.status(400).json({
+          success: false,
+          message: 'Thumbnail image is required',
+        });
+      }
+      const thumbnailPath = `uploads/game/rank-order/${thumbnail.filename}`;
+      console.log('📸 Thumbnail path:', thumbnailPath);
+
+      // Parse items from JSON string
+      let itemsData;
+      try {
+        itemsData = JSON.parse(request.body.items);
+      } catch (error) {
+        return response.status(400).json({
+          success: false,
+          message: 'Invalid items data format',
+        });
+      }
+
+      // Process items with their images
+      const processedItems = itemsData.map((item: any, index: number) => {
+        const itemImageKey = `itemImage_${index}`;
+        const itemImage = files?.[itemImageKey]?.[0];
+
+        return {
+          id: item.id,
+          content: item.content,
+          correctOrder: item.correctOrder,
+          imageUrl: itemImage ? `uploads/game/rank-order/${itemImage.filename}` : '',
+        };
+      });
+
+      // Construct game data
+      const gameData = {
+        title: request.body.title,
+        description: request.body.description || '',
+        items: processedItems,
+        timeLimit: request.body.timeLimit ? parseInt(request.body.timeLimit) : undefined,
+        showImages: processedItems.some((item: any) => item.imageUrl),
+      };
+
+      // Validate with schema
+      const validated = CreateRankOrderSchema.parse(gameData);
+
+      // Get user ID
+      const anyRequest = request as unknown as { user?: { user_id?: string } };
+      const creatorId = anyRequest.user?.user_id;
+
+      if (!creatorId) {
+        return response.status(401).json({
+          success: false,
+          message: 'Authentication required',
+        });
+      }
+
+      // Find rank-order template
+      const template = await prisma.gameTemplates.findUnique({
+        where: { slug: 'rank-order' },
+      });
+
+      if (!template) {
+        return response.status(404).json({
+          success: false,
+          message: 'Game template not found',
+        });
+      }
+
+      // Generate unique name
+      const uniqueName = `${validated.title}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
+      // Create game in database
+      const created = await prisma.games.create({
+        data: {
+          name: uniqueName,
+          description: validated.description || '',
+          thumbnail_image: thumbnailPath, // ← Save path yang benar
+          game_template_id: template.id,
+          creator_id: creatorId,
+          is_published: false,
+          game_json: validated as unknown as Prisma.InputJsonValue,
+        },
+        select: { 
+          id: true, 
+          name: true,
+          thumbnail_image: true,
+        },
+      });
+      console.log('✅ Game created with thumbnail:', created.thumbnail_image);
+
+      return response.status(201).json({
+        success: true,
+        message: 'Game created successfully',
+        data: created,
+      });
+
+    } catch (error: unknown) {
+      console.error('Create game with files error:', error);
+
+      if (error instanceof ErrorResponse) {
+        return response.status(error.code).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
+      const message = error instanceof Error ? error.message : JSON.stringify(error);
+
+      return response.status(400).json({
+        success: false,
+        message: message || 'Failed to create game',
+      });
+    }
+  }
+
+  // Original update method (JSON-based)
   static async update(request: Request, response: Response) {
     try {
       const { gameId } = request.params;
@@ -255,9 +411,9 @@ export class RankOrderController {
       ) as RankOrderGameData;
 
       const anyRequest = request as unknown as { user?: { user_id?: string } };
-      const creatorId = anyRequest.user?.user_id;
+      const userId = anyRequest.user?.user_id;
 
-      if (!creatorId) {
+      if (!userId) {
         return response
           .status(401)
           .json({ success: false, message: 'Authentication required' });
@@ -329,7 +485,147 @@ export class RankOrderController {
     }
   }
 
-  // NEW: Publish game endpoint
+  // NEW: Update game with file uploads (FormData)
+  static async updateWithFiles(request: Request, response: Response) {
+    try {
+      const { gameId } = request.params;
+      
+      console.log('=== Update Rank Order with Files ===');
+      console.log('Game ID:', gameId);
+      console.log('Body:', request.body);
+      console.log('Files:', request.files);
+
+      // Get user ID
+      const anyRequest = request as unknown as { user?: { user_id?: string } };
+      const userId = anyRequest.user?.user_id;
+
+      if (!userId) {
+        return response.status(401).json({
+          success: false,
+          message: 'Authentication required',
+        });
+      }
+
+      // Check if game exists and user is creator
+      const game = await prisma.games.findUnique({
+        where: { id: gameId },
+        select: { 
+          id: true, 
+          creator_id: true,
+          thumbnail_image: true,
+          game_json: true,
+          game_template: { select: { slug: true } }
+        },
+      });
+
+      if (!game) {
+        return response.status(404).json({
+          success: false,
+          message: 'Game not found',
+        });
+      }
+
+      if (game.game_template.slug !== 'rank-order') {
+        return response.status(400).json({
+          success: false,
+          message: 'Invalid game type',
+        });
+      }
+
+      if (game.creator_id !== userId) {
+        return response.status(403).json({
+          success: false,
+          message: 'You do not have permission to edit this game',
+        });
+      }
+
+      // Get uploaded files
+      const files = request.files as { [fieldname: string]: Express.Multer.File[] };
+      const thumbnail = files?.['thumbnail']?.[0];
+
+      // Parse items from JSON string
+      let itemsData;
+      try {
+        itemsData = JSON.parse(request.body.items);
+      } catch (error) {
+        return response.status(400).json({
+          success: false,
+          message: 'Invalid items data format',
+        });
+      }
+
+      // Process items with their images
+      const processedItems = itemsData.map((item: any, index: number) => {
+        const itemImageKey = `itemImage_${index}`;
+        const itemImage = files?.[itemImageKey]?.[0];
+
+        return {
+          id: item.id,
+          content: item.content,
+          correctOrder: item.correctOrder,
+          imageUrl: itemImage ? `uploads/game/rank-order/${itemImage.filename}` : (item.imageUrl || ''),
+        };
+      });
+
+      // Construct game data
+      const gameData = {
+        title: request.body.title,
+        description: request.body.description || '',
+        items: processedItems,
+        timeLimit: request.body.timeLimit ? parseInt(request.body.timeLimit) : undefined,
+        showImages: processedItems.some((item: any) => item.imageUrl),
+      };
+
+      // Validate with schema
+      const validated = CreateRankOrderSchema.parse(gameData);
+
+      // Determine thumbnail path
+      const thumbnailPath = thumbnail 
+        ? `uploads/game/rank-order/${thumbnail.filename}`
+        : game.thumbnail_image;
+
+      // Update game
+      const updated = await prisma.games.update({
+        where: { id: gameId },
+        data: {
+          name: validated.title,
+          description: validated.description || '',
+          thumbnail_image: thumbnailPath,
+          game_json: validated as unknown as Prisma.InputJsonValue,
+        },
+        select: { 
+          id: true, 
+          name: true,
+          thumbnail_image: true,
+        },
+      });
+
+      return response.status(200).json({
+        success: true,
+        message: 'Game updated successfully',
+        data: updated,
+      });
+
+    } catch (error: unknown) {
+      console.error('Update game with files error:', error);
+
+      if (error instanceof ErrorResponse) {
+        return response.status(error.code).json({
+          success: false,
+          message: error.message,
+        });
+      }
+
+      const message = error instanceof Error ? error.message : JSON.stringify(error);
+
+      return response.status(400).json({
+        success: false,
+        message: message || 'Failed to update game',
+      });
+    }
+  }
+
+  // Publish game endpoint
   static async publish(request: Request, response: Response) {
     try {
       const { gameId } = request.params;
@@ -402,7 +698,7 @@ export class RankOrderController {
     }
   }
 
-  // NEW: Play game endpoint - gets gameplay data without answers
+  // Play game endpoint - gets gameplay data without answers
   static async play(request: Request, response: Response) {
     try {
       const { gameId } = request.params;

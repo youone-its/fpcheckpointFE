@@ -104,6 +104,15 @@ export default function HomePage() {
         const response = await api.get(url);
         console.log("Fetched games data:", response.data);
 
+        // DEBUG: Log setiap game untuk lihat thumbnail_image
+        response.data.data.forEach((game: Game) => {
+          console.log(`Game: ${game.name}`);
+          console.log(`  - thumbnail_image:`, game.thumbnail_image);
+          console.log(`  - Full URL would be:`, game.thumbnail_image 
+            ? `${import.meta.env.VITE_API_URL}/${game.thumbnail_image}`
+            : 'null');
+        });
+
         setGames(
           response.data.data.map(
             (g: Game) =>
@@ -116,9 +125,6 @@ export default function HomePage() {
           ),
         );
       } catch (err) {
-        // Surface backend error message if available to help debugging
-        // (e.g. 401/422/500 messages). Also keep a fallback user-friendly msg.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const e: any = err;
         const backendMessage = e?.response?.data?.message;
         setError(backendMessage || "Failed to fetch games. Please try again later.");
@@ -190,13 +196,22 @@ export default function HomePage() {
 
   const GameCard = ({ game }: { game: Game }) => {
     const handlePlayGame = () => {
-      // Route based on game template type
       if (game.game_template.toLowerCase() === 'rank-order' || game.game_template.toLowerCase() === 'rank order') {
         window.location.href = `/rank-order/play/${game.id}`;
       } else {
         window.location.href = `/quiz/play/${game.id}`;
       }
     };
+
+    // DEBUG: Log thumbnail info untuk setiap card
+    const thumbnailUrl = game.thumbnail_image
+      ? `${import.meta.env.VITE_API_URL}/${game.thumbnail_image}`
+      : thumbnailPlaceholder;
+    
+    console.log(`Rendering card for: ${game.name}`);
+    console.log(`  - Raw thumbnail_image: ${game.thumbnail_image}`);
+    console.log(`  - VITE_API_URL: ${import.meta.env.VITE_API_URL}`);
+    console.log(`  - Final thumbnail URL: ${thumbnailUrl}`);
 
     return (
       <Card
@@ -205,13 +220,13 @@ export default function HomePage() {
       >
         <div className="p-4 pb-0">
           <img
-            src={
-              game.thumbnail_image
-                ? `${import.meta.env.VITE_API_URL}/${game.thumbnail_image}`
-                : thumbnailPlaceholder
-            }
+            src={thumbnailUrl}
             alt={game.thumbnail_image ? game.name : "Placeholder Thumbnail"}
             className="w-full aspect-video object-cover rounded-md"
+            onError={(e) => {
+              console.error(`Failed to load image for ${game.name}:`, thumbnailUrl);
+              e.currentTarget.src = thumbnailPlaceholder;
+            }}
           />
         </div>
 

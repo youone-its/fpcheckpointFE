@@ -7,7 +7,8 @@ import { z } from 'zod';
 const RankOrderItemSchema = z.object({
   id: z.string().min(1, 'Item ID is required'),
   content: z.string().min(1, 'Content is required'),
-  imageUrl: z.string().url().optional().or(z.literal('')),
+  // FIXED: Accept relative paths, not just full URLs
+  imageUrl: z.string().optional().or(z.literal('')),
   correctOrder: z.number().int().positive('Order must be positive'),
 });
 
@@ -17,7 +18,7 @@ export const CreateRankOrderSchema = z.object({
   items: z
     .array(RankOrderItemSchema)
     .min(2, 'At least 2 items are required')
-    .max(10, 'Maximum 20 items allowed')
+    .max(10, 'Maximum 10 items allowed')
     .refine(
       items => {
         const orders = items.map(item => item.correctOrder);
@@ -46,9 +47,13 @@ export const CreateRankOrderSchema = z.object({
 });
 
 export const SubmitRankOrderSchema = z.object({
-  orderedItems: z.array(z.string()).min(1, 'At least one item is required'),
-  timeTaken: z.number().int().nonnegative().optional(),
+  gameId: z.string().min(1, 'Game ID is required'),
+  orderedItems: z
+    .array(z.string().min(1, 'Item ID is required'))
+    .min(1, 'Must have at least one item'),
+  timeTaken: z.number().min(0).optional(),
 });
+
 
 export type CreateRankOrderInput = z.infer<typeof CreateRankOrderSchema>;
 export type SubmitRankOrderInput = z.infer<typeof SubmitRankOrderSchema>;

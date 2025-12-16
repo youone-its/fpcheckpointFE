@@ -25,6 +25,15 @@ interface GameData {
   gameplay: GameplayData;
 }
 
+interface SubmitResult {
+  score: number;
+  maxScore: number;
+  correctOrder: RankOrderItemWithOrder[];
+  userOrder: string[];
+  isCorrect: boolean;
+  correctCount: number;
+}
+
 function PlayRankOrder() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -32,11 +41,15 @@ function PlayRankOrder() {
   const [gameData, setGameData] = useState<GameData | null>(null);
   const [userOrder, setUserOrder] = useState<RankOrderItem[]>([]);
   const [isComplete, setIsComplete] = useState(false);
-  const [result, setResult] = useState<{
-    isCorrect: boolean;
-    correctOrder?: RankOrderItemWithOrder[];
-  } | null>(null);
+  const [result, setResult] = useState<SubmitResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [startTime, setStartTime] = useState<number>(Date.now());
+
+  const getImageUrl = (imageUrl?: string) => {
+    if (!imageUrl) return '';
+    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+    return `${apiUrl}/${imageUrl}`;
+  };
 
   useEffect(() => {
     loadGame();
@@ -46,23 +59,21 @@ function PlayRankOrder() {
     try {
       setLoading(true);
       
-      // Fetch game data from backend
       const response = await api.get(`/api/game/game-type/rank-order/${id}/play`);
       console.log('Game data received:', response.data);
       
       const data = response.data.data;
       setGameData(data);
       
-      // Shuffle items once on load
       const shuffled = [...data.gameplay.items].sort(() => Math.random() - 0.5);
       setUserOrder(shuffled);
+      setStartTime(Date.now());
       
     } catch (error: any) {
       console.error('Failed to load game:', error);
       const errorMsg = error?.response?.data?.message || 'Failed to load game';
       toast.error(errorMsg);
       
-      // Redirect to home after a delay if game not found
       setTimeout(() => navigate('/'), 2000);
     } finally {
       setLoading(false);
@@ -83,42 +94,46 @@ function PlayRankOrder() {
     if (!gameData) return;
 
     try {
-      // Submit answer to backend for checking
+      const timeTaken = Math.floor((Date.now() - startTime) / 1000); // in seconds
+
       const response = await api.post(`/api/game/game-type/rank-order/submit`, {
         gameId: id,
         orderedItems: userOrder.map(item => item.id),
-        timeTaken: 0, // You can add timer if needed
+        timeTaken: timeTaken,
       });
 
       console.log('Submit response:', response.data);
       
-      // For now, we'll check on frontend since backend doesn't return correctOrder
-      // In production, backend should return the result
+      if (response.data.success) {
+        setResult(response.data.data);
+        setIsComplete(true);
+        
+        if (response.data.data.isCorrect) {
+          toast.success('Perfect! All items in correct order! 🎉');
+        } else {
+          toast.error('Not quite right. Try again!');
+        }
+      }
       
-      // Fetch the full game data including correct answers
-      const gameResponse = await api.get(`/api/game/game-type/rank-order/${id}`);
-      const fullGameData = gameResponse.data.data;
-      
-      const correctOrder = fullGameData.items
-        .sort((a: RankOrderItemWithOrder, b: RankOrderItemWithOrder) => 
-          a.correctOrder - b.correctOrder
-        );
-
-      const userOrderIds = userOrder.map(item => item.id);
-      const correctOrderIds = correctOrder.map((item: RankOrderItemWithOrder) => item.id);
-      const isCorrect = JSON.stringify(correctOrderIds) === JSON.stringify(userOrderIds);
-
-      setResult({ isCorrect, correctOrder });
-      setIsComplete(true);
-      
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to submit answer:', error);
-      toast.error('Failed to submit answer');
+      const errorMsg = error?.response?.data?.message || 'Failed to submit answer';
+      toast.error(errorMsg);
     }
   };
 
   const handleExit = () => {
     navigate('/');
+  };
+
+  const handleRetry = () => {
+    if (gameData) {
+      const shuffled = [...gameData.gameplay.items].sort(() => Math.random() - 0.5);
+      setUserOrder(shuffled);
+      setIsComplete(false);
+      setResult(null);
+      setStartTime(Date.now());
+    }
   };
 
   if (loading) {
@@ -189,9 +204,13 @@ function PlayRankOrder() {
 
                   {item.imageUrl && (
                     <img 
-                      src={item.imageUrl} 
+                      src={getImageUrl(item.imageUrl)}
                       alt={item.content} 
-                      className="w-16 h-16 object-cover rounded" 
+                      className="w-16 h-16 object-cover rounded"
+                      onError={(e) => {
+                        console.error('Failed to load image:', item.imageUrl);
+                        e.currentTarget.style.display = 'none';
+                      }}
                     />
                   )}
 
@@ -208,31 +227,106 @@ function PlayRankOrder() {
             </button>
           </>
         ) : (
-          <div className="bg-white rounded-lg shadow-lg p-8 text-center">
-            <div className="text-6xl mb-4">
-              {result?.isCorrect ? '🎉' : '😢'}
-            </div>
-            <h2 className={`text-3xl font-bold mb-4 ${result?.isCorrect ? 'text-green-600' : 'text-red-600'}`}>
-              {result?.isCorrect ? 'Correct!' : 'Incorrect'}
-            </h2>
+          <div className="bg-white rounded-lg shadow-lg p-8">
+            {/* Score Display */}
+            <div className="text-center mb-6">
+              <div className="text-6xl mb-4">
+                {result?.isCorrect ? '🎉' : result && result.correctCount > result.maxScore / 2 ? '👍' : '😢'}
+              </div>
+              <h2 className={`text-3xl font-bold mb-4 ${result?.isCorrect ? 'text-green-600' : 'text-orange-600'}`}>
+                {result?.isCorrect ? 'Perfect!' : 'Good Try!'}
+              </h2>
+              
+              {/* Score Card */}
+              <div className="bg-gradient-to-r from-blue-500 to-purple-500 text-white rounded-xl p-6 mb-6">
+                <div className="text-5xl font-bold mb-2">
+                  {result?.score} / {result?.maxScore}
+                </div>
+                <div className="text-xl">
+                  {result?.correctCount} correct out of {result?.maxScore}
+                </div>
+                <div className="text-sm mt-2 opacity-90">
+                  {result && Math.round((result.correctCount / result.maxScore) * 100)}% accuracy
+                </div>
+              </div>
 
-            {!result?.isCorrect && result?.correctOrder && (
-              <div className="bg-yellow-50 border border-yellow-300 rounded-lg p-4 mb-6 text-left">
-                <h3 className="font-semibold mb-2">Correct Order:</h3>
-                <ol className="list-decimal list-inside">
-                  {result.correctOrder.map((item) => (
-                    <li key={item.id}>{item.content}</li>
-                  ))}
-                </ol>
+              {/* Progress Bar */}
+              <div className="w-full bg-gray-200 rounded-full h-4 mb-6">
+                <div 
+                  className="bg-green-500 h-4 rounded-full transition-all duration-500"
+                  style={{ width: `${result ? (result.correctCount / result.maxScore) * 100 : 0}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Correct Order */}
+            {result && (
+              <div className="bg-blue-50 border border-blue-300 rounded-lg p-6 mb-6">
+                <h3 className="font-semibold text-lg mb-4 text-center">
+                  {result.isCorrect ? 'Your Perfect Order:' : 'Correct Order:'}
+                </h3>
+                <div className="space-y-2">
+                  {result.correctOrder.map((item, index) => {
+                    const userIndex = result.userOrder.indexOf(item.id);
+                    const isCorrectPosition = userIndex === index;
+                    
+                    return (
+                      <div 
+                        key={item.id} 
+                        className={`flex items-center gap-3 p-3 rounded-lg ${
+                          isCorrectPosition 
+                            ? 'bg-green-100 border-2 border-green-400' 
+                            : 'bg-white border-2 border-red-200'
+                        }`}
+                      >
+                        <div className={`flex items-center justify-center w-10 h-10 rounded-full font-bold ${
+                          isCorrectPosition ? 'bg-green-500 text-white' : 'bg-gray-300 text-gray-700'
+                        }`}>
+                          {index + 1}
+                        </div>
+                        
+                        {item.imageUrl && (
+                          <img 
+                            src={getImageUrl(item.imageUrl)}
+                            alt={item.content}
+                            className="w-12 h-12 object-cover rounded"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                          />
+                        )}
+                        
+                        <span className="flex-1 font-medium">{item.content}</span>
+                        
+                        {isCorrectPosition ? (
+                          <span className="text-green-600 text-xl">✓</span>
+                        ) : (
+                          <span className="text-red-600 text-sm">
+                            (You placed at #{userIndex + 1})
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            <button
-              onClick={handleExit}
-              className="w-full py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-            >
-              Back to Home
-            </button>
+            {/* Action Buttons */}
+            <div className="flex gap-3">
+              <button
+                onClick={handleRetry}
+                className="flex-1 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold"
+              >
+                Try Again
+              </button>
+              <button
+                onClick={handleExit}
+                className="flex-1 py-3 bg-gray-600 text-white rounded-lg hover:bg-gray-700 font-semibold"
+              >
+                Back to Home
+              </button>
+            </div>
           </div>
         )}
       </div>

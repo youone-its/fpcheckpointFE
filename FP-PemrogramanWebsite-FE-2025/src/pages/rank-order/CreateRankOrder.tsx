@@ -1,11 +1,30 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '@/api/axios';
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Typography } from "@/components/ui/typography";
+import Dropzone from "@/components/ui/dropzone";
+import { ArrowLeft, Plus, X, SaveIcon, Trash2 } from "lucide-react";
+import toast from "react-hot-toast";
+import {
+  AlertDialog,
+  AlertDialogTrigger,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogFooter,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogAction,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog";
 
 interface RankOrderItem {
   id: string;
   content: string;
   imageUrl?: string;
+  imageFile?: File | null;
   correctOrder: number;
 }
 
@@ -13,6 +32,7 @@ function CreateRankOrder() {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [thumbnail, setThumbnail] = useState<File | null>(null);
   const [items, setItems] = useState<RankOrderItem[]>([
     { id: '1', content: '', correctOrder: 1 },
     { id: '2', content: '', correctOrder: 2 },
@@ -32,7 +52,7 @@ function CreateRankOrder() {
     setItems(newItems);
   };
 
-  const updateItem = (id: string, field: keyof RankOrderItem, value: string) => {
+  const updateItem = (id: string, field: keyof RankOrderItem, value: string | File | null) => {
     setItems(items.map(item => 
       item.id === id ? { ...item, [field]: value } : item
     ));
@@ -41,139 +61,273 @@ function CreateRankOrder() {
   const handleSave = () => {
     (async () => {
       try {
-        // prepare payload following backend CreateRankOrderSchema
-        const payload = {
-          title,
-          description: description || undefined,
-          items: items.map(i => ({
-            id: i.id,
-            content: i.content,
-            imageUrl: i.imageUrl || '',
-            correctOrder: i.correctOrder,
-          })),
-        };
+        // Validasi
+        if (!thumbnail) {
+          toast.error('Thumbnail image is required');
+          return;
+        }
 
-        // send request to backend
-        // NOTE: backend mounts rank-order under /api/game/game-type/rank-order/create
-        const response = await api.post(
-          '/api/game/game-type/rank-order/create',
-          payload,
-        );
+        if (!title) {
+          toast.error('Game title is required');
+          return;
+        }
+
+        if (items.some(item => !item.content)) {
+          toast.error('All items must have content');
+          return;
+        }
+
+        // Prepare FormData for file upload
+        const formData = new FormData();
+        
+        // Match backend expected field names
+        formData.append('title', title);
+        formData.append('description', description);
+        
+        // Backend expects 'thumbnail' field name
+        formData.append('thumbnail', thumbnail);
+
+        // Prepare items data
+        const itemsData = items.map((item, index) => ({
+          id: item.id,
+          content: item.content,
+          correctOrder: item.correctOrder,
+          hasImage: !!item.imageFile
+        }));
+
+        formData.append('items', JSON.stringify(itemsData));
+
+        // Add item images
+        items.forEach((item, index) => {
+          if (item.imageFile) {
+            formData.append(`itemImage_${index}`, item.imageFile);
+          }
+        });
+
+        // Debug logging
+        console.log('=== FormData Debug (Sending to Backend) ===');
+        console.log('Title:', title);
+        console.log('Description:', description);
+        console.log('Thumbnail file:', thumbnail?.name);
+        console.log('Items count:', items.length);
+        
+        for (let [key, value] of formData.entries()) {
+          if (value instanceof File) {
+            console.log(`${key}: [File] ${value.name} (${value.size} bytes)`);
+          } else {
+            console.log(`${key}:`, value);
+          }
+        }
+
+        const apiUrl = '/api/game/game-type/rank-order/create';
+        console.log('Sending POST to:', apiUrl);
+
+        const response = await api.post(apiUrl, formData, {
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          },
+        });
+
+        console.log('=== Backend Response ===');
+        console.log('Success:', response?.data?.success);
+        console.log('Full response:', response?.data);
 
         if (response?.data?.success) {
-          alert('Game saved successfully');
+          toast.success('Game saved successfully!');
           navigate('/my-projects');
         } else {
-          // backend returned non-success payload
           const msg = response?.data?.message || 'Failed to save game';
-          alert(msg);
+          toast.error(msg);
         }
       } catch (err: any) {
-        // show helpful error message
         const message =
           err?.response?.data?.message || err?.message || 'Failed to save game';
-        alert(message);
-        console.error('Create rank-order error:', err);
+        toast.error(message);
+        console.error('=== Create Rank Order Error ===');
+        console.error('Error:', err);
+        console.error('Response:', err?.response?.data);
+        console.error('Status:', err?.response?.status);
       }
     })();
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-8">
-      <div className="max-w-4xl mx-auto">
-        <button onClick={() => navigate(-1)} className="mb-4 px-4 py-2 bg-gray-200 rounded">
-          ← Back
-        </button>
+    <div className="w-full bg-slate-50 min-h-screen flex flex-col">
+      {/* Header */}
+      <div className="bg-white h-fit w-full flex justify-between items-center px-8 py-4">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="hidden md:flex"
+          onClick={() => navigate(-1)}
+        >
+          <ArrowLeft /> Back
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="block md:hidden"
+          onClick={() => navigate(-1)}
+        >
+          <ArrowLeft />
+        </Button>
+      </div>
 
-        <div className="bg-white rounded-lg shadow-lg p-8">
-          <h1 className="text-3xl font-bold mb-6">Create Rank Order Game</h1>
+      {/* Main Content */}
+      <div className="w-full h-full p-8 justify-center items-center flex flex-col">
+        <div className="max-w-3xl w-full space-y-6">
+          
+          {/* Title Section */}
+          <div>
+            <Typography variant="h3">Create Rank Order Game</Typography>
+            <Typography variant="p" className="mt-2">
+              Build your rank order game by adding items in correct sequence
+            </Typography>
+          </div>
 
-          <div className="space-y-4 mb-6">
+          {/* Game Info Section */}
+          <div className="bg-white w-full h-full p-6 space-y-6 rounded-xl border">
             <div>
-              <label className="block text-sm font-medium mb-2">Game Title</label>
-              <input
-                type="text"
+              <Label>
+                Game Title <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                placeholder="e.g., Life Cycle of Plant"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Life Cycle of Plant"
-                className="w-full px-4 py-2 border rounded-lg"
                 maxLength={100}
+                className="mt-2"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium mb-2">Description</label>
+              <Label>Description</Label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Brief description"
-                className="w-full px-4 py-2 border rounded-lg"
+                placeholder="Brief description of your rank order game"
+                className="w-full px-4 py-2 border rounded-lg mt-2 bg-[#F3F3F5]"
+                rows={4}
                 maxLength={500}
               />
             </div>
+
+            {/* Thumbnail Upload */}
+            <div>
+              <Dropzone
+                required
+                label="Thumbnail Image"
+                allowedTypes={["image/png", "image/jpeg"]}
+                maxSize={2 * 1024 * 1024}
+                onChange={(file) => {
+                  console.log('Thumbnail selected:', file?.name);
+                  setThumbnail(file);
+                }}
+              />
+              {thumbnail && (
+                <p className="text-sm text-green-600 mt-2">
+                  ✓ Thumbnail selected: {thumbnail.name}
+                </p>
+              )}
+            </div>
           </div>
 
-          <div className="mb-6">
-            <h2 className="text-xl font-semibold mb-4">Items (Correct Order)</h2>
-            
-            <div className="space-y-3">
-              {items.map((item, index) => (
-                <div key={item.id} className="flex items-center gap-3 p-4 border rounded-lg">
+          {/* Items Section Header */}
+          <div className="flex justify-between items-center">
+            <Typography variant="p">
+              Items (Correct Order) {`(${items.length})`}
+            </Typography>
+            <Button 
+              variant="outline" 
+              onClick={addItem}
+              disabled={items.length >= 10}
+            >
+              <Plus /> Add Item
+            </Button>
+          </div>
+
+          {/* Items List */}
+          {items.map((item, index) => (
+            <div
+              key={item.id}
+              className="bg-white w-full h-full p-6 space-y-4 rounded-xl border"
+            >
+              <div className="flex justify-between items-center">
+                <div className="flex items-center gap-2">
                   <div className="flex items-center justify-center w-10 h-10 bg-blue-500 text-white rounded-full font-bold">
                     {index + 1}
                   </div>
-
-                  <input
-                    type="text"
-                    value={item.content}
-                    onChange={(e) => updateItem(item.id, 'content', e.target.value)}
-                    placeholder={`Item ${index + 1}`}
-                    className="flex-1 px-4 py-2 border rounded-lg"
-                  />
-
-                  <input
-                    type="text"
-                    value={item.imageUrl || ''}
-                    onChange={(e) => updateItem(item.id, 'imageUrl', e.target.value)}
-                    placeholder="Image URL (optional)"
-                    className="flex-1 px-4 py-2 border rounded-lg"
-                  />
-
-                  {items.length > 2 && (
-                    <button
-                      onClick={() => removeItem(item.id)}
-                      className="px-3 py-2 bg-red-500 text-white rounded hover:bg-red-600"
-                    >
-                      Remove
-                    </button>
-                  )}
+                  <Typography variant="p">Item {index + 1}</Typography>
                 </div>
-              ))}
+                <Trash2
+                  size={20}
+                  className={`${
+                    items.length <= 2
+                      ? "text-gray-300 cursor-not-allowed"
+                      : "text-red-500 cursor-pointer"
+                  }`}
+                  onClick={() => {
+                    if (items.length > 2) removeItem(item.id);
+                  }}
+                />
+              </div>
+
+              <div>
+                <Label>
+                  Content <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  placeholder={`Item ${index + 1} content`}
+                  value={item.content}
+                  onChange={(e) => updateItem(item.id, 'content', e.target.value)}
+                  className="mt-2 bg-[#F3F3F5]"
+                />
+              </div>
+
+              <div>
+                <Dropzone
+                  label="Item Image (optional)"
+                  allowedTypes={["image/png", "image/jpeg"]}
+                  maxSize={2 * 1024 * 1024}
+                  onChange={(file) => updateItem(item.id, 'imageFile', file)}
+                />
+              </div>
             </div>
+          ))}
 
-            <button
-              onClick={addItem}
-              disabled={items.length >= 10}
-              className="mt-4 w-full px-4 py-2 border-2 border-dashed rounded-lg hover:bg-gray-50 disabled:opacity-50"
-            >
-              + Add Item (Max 10)
-            </button>
-          </div>
+          {/* Action Buttons */}
+          <div className="flex gap-4 justify-end w-full">
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button size="sm" variant="destructive">
+                  <X /> Cancel
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Discard Changes?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Are you sure you want to cancel? All unsaved changes will be lost.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep Editing</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => navigate(-1)}>
+                    Discard
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
 
-          <div className="flex gap-4">
-            <button
-              onClick={() => navigate(-1)}
-              className="flex-1 px-4 py-3 bg-gray-200 rounded-lg hover:bg-gray-300"
-            >
-              Cancel
-            </button>
-            <button
+            <Button
+              size="sm"
+              variant="outline"
+              className="bg-black text-white"
               onClick={handleSave}
-              disabled={!title || items.some(item => !item.content)}
-              className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+              disabled={!title || !thumbnail || items.some(item => !item.content)}
             >
-              Create Game
-            </button>
+              <SaveIcon /> Create Game
+            </Button>
           </div>
         </div>
       </div>

@@ -229,3 +229,5 @@ export const GameController = Router()
     },
   )
   .use('/game-type', GameListRouter);
+  console.log('✅ GameController: game-type router registered');
+
